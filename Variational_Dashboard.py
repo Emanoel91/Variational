@@ -1,5 +1,8 @@
 import base64
 import io
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -121,27 +124,49 @@ def api_url(key):
     return f"{BASE}/{cid}/data?limit={limit}&offset=0&v={v}&key={k}"
 
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-}
+SITE = "https://variational.entropyadvisors.com/"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/124.0 Safari/537.36")
+# The API answers 403 to bare scripts; it expects requests that look like they come from the embedded site.
+HEADER_SETS = [
+    {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Referer": SITE, "Origin": SITE.rstrip("/"),
+     "Accept-Language": "en-US,en;q=0.9", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors",
+     "Sec-Fetch-Site": "cross-site"},
+    {"User-Agent": UA, "Accept": "*/*", "Referer": SITE},
+    {"User-Agent": UA, "Accept": "*/*"},
+]
+LOCAL_DIR = Path("data")  # optional fallback: data/<name>.json (the raw API response saved from the browser)
+
+
+def _to_df(j) -> pd.DataFrame:
+    return pd.DataFrame(j["rows"], columns=[c["name"] for c in j["columns"]])
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_table(url: str) -> pd.DataFrame:
-    r = requests.get(url, headers=HEADERS, timeout=60)
-    r.raise_for_status()
-    j = r.json()
-    cols = [c["name"] for c in j["columns"]]
-    return pd.DataFrame(j["rows"], columns=cols)
+def fetch_table(url: str, name: str) -> pd.DataFrame:
+    last_err = None
+    for h in HEADER_SETS:
+        try:
+            r = requests.get(url, headers=h, timeout=60)
+            r.raise_for_status()
+            return _to_df(r.json())
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+    f = LOCAL_DIR / f"{name}.json"
+    if f.exists():
+        return _to_df(json.loads(f.read_text(encoding="utf-8")))
+    raise last_err
 
 
 LOAD_ERRORS = {}
 
 
 def load(key):
+    up = st.session_state.get("uploads", {}).get(key)
+    if up is not None:
+        return _to_df(up)
     try:
-        return fetch_table(api_url(key))
+        return fetch_table(api_url(key), key)
     except Exception as e:  # noqa: BLE001
         LOAD_ERRORS[key] = str(e)
         return pd.DataFrame()
@@ -159,10 +184,35 @@ def to_date(df, col="date"):
 with st.spinner("Fetching Variational data..."):
     raw = {k: load(k) for k in ENDPOINTS}
 
+if any(v.empty for v in raw.values()):
+    with st.expander("⚠️ Some APIs could not be fetched (HTTP 403 / network) — upload the JSON files manually",
+                     expanded=all(v.empty for v in raw.values())):
+        for k, e in LOAD_ERRORS.items():
+            st.caption(f"{k}: {e}")
+        st.write("Open each API link in your browser, save the JSON, and upload all files here "
+                 "(file names do not matter: each file is matched by its columns).")
+        files = st.file_uploader("Upload API JSON files", type=["json", "txt"], accept_multiple_files=True)
+        SIGS = {"volume_oi": "volume_crypto_majors", "long_short": "total_long_oi", "slippage": "slippage_bps",
+                "tradfi_vol": "tradfi_volume", "tradfi_oi": "tradfi_taker_oi", "tvl": "settlement_pool_tvl_usd",
+                "accounts": "grain", "flows": "new_user_flow_usd", "pool_states": "live_pools",
+                "top_pools": "wallet_address"}
+        if files:
+            ups = {}
+            for fl in files:
+                try:
+                    j = json.loads(fl.getvalue().decode("utf-8"))
+                    names = {c["name"] for c in j["columns"]}
+                    for k, sig in SIGS.items():
+                        if sig in names:
+                            ups[k] = j
+                except Exception:  # noqa: BLE001
+                    st.warning(f"Could not read {fl.name}")
+            if ups and ups.keys() != st.session_state.get("uploads", {}).keys():
+                st.session_state["uploads"] = {**st.session_state.get("uploads", {}), **ups}
+                st.rerun()
+
 if all(v.empty for v in raw.values()):
-    st.error("Could not fetch any of the Variational APIs.")
-    for k, e in LOAD_ERRORS.items():
-        st.caption(f"{k}: {e}")
+    st.error("Could not load any of the Variational APIs. See the box above.")
     st.stop()
 
 # 1 — volume & OI by category
