@@ -43,27 +43,45 @@ def main() -> int:
         browser = p.chromium.launch(headless=True)
         page = browser.new_context(user_agent=UA).new_page()
         page.on("request", lambda r: seen.append(r.url) if "api.entropydata.co" in r.url else None)
-        page.goto(PAGE, wait_until="networkidle", timeout=90000)
-        page.wait_for_timeout(4000)
-        pairs = [m for u in seen for m in KEY_RE.findall(u)]
+        pairs = []
+        for attempt in range(1, 4):
+            seen.clear()
+            try:
+                page.goto(PAGE, wait_until="networkidle", timeout=90000)
+                page.wait_for_timeout(5000)
+            except Exception as e:  # noqa: BLE001
+                print(f"attempt {attempt}: page load problem: {e}", file=sys.stderr)
+            pairs = [m for u in seen for m in KEY_RE.findall(u)]
+            print(f"attempt {attempt}: {len(seen)} API requests seen, {len(pairs)} with a key")
+            if pairs:
+                break
+            page.wait_for_timeout(5000)
         if not pairs:
-            print("No API request with a key was seen on the page.", file=sys.stderr)
+            print("No API request with a key was seen on the page. Requests seen:", seen[:10], file=sys.stderr)
+            print("Page title:", page.title(), file=sys.stderr)
             return 1
         v, key = pairs[-1]
-        print(f"Using key {key[:4]}… v={v}")
+        print(f"Using key {key[:4]}... v={v}")
         failed = []
         for name, (cid, limit) in ENDPOINTS.items():
             url = f"{BASE}/{cid}/data?limit={limit}&offset=0&v={v}&key={key}"
-            try:
-                j = page.evaluate("async u => { const r = await fetch(u); "
-                                  "if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }", url)
-                if not valid(j):
-                    raise ValueError("empty or malformed response")
-                (OUT / f"{name}.json").write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
-                print(f"OK   {name}: {j['row_count']} rows")
-            except Exception as e:  # noqa: BLE001
+            err = None
+            for attempt in range(1, 4):
+                try:
+                    j = page.evaluate("async u => { const r = await fetch(u); "
+                                      "if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }", url)
+                    if not valid(j):
+                        raise ValueError("empty or malformed response")
+                    (OUT / f"{name}.json").write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
+                    print(f"OK   {name}: {j['row_count']} rows (last row: {j['rows'][-1][0] if j['rows'] else '-'})")
+                    err = None
+                    break
+                except Exception as e:  # noqa: BLE001
+                    err = e
+                    page.wait_for_timeout(4000 * attempt)
+            if err is not None:
                 failed.append(name)
-                print(f"FAIL {name}: {e}", file=sys.stderr)
+                print(f"FAIL {name}: {err}", file=sys.stderr)
         browser.close()
     return 1 if failed else 0
 
