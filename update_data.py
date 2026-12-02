@@ -1,8 +1,11 @@
 """Refresh data/*.json from the Variational (Entropy Advisors) API.
 
-Opens the public chart page in headless Chromium (the page itself holds the current API key),
-then downloads every endpoint with fetch() *inside the page*, exactly as the website does.
-Only overwrites a file when the new download is valid; exits with an error if any endpoint fails.
+Strategy (the API rejects plain scripts with HTTP 403, so we behave like the website):
+  1. Open the public chart page in headless Chromium and record every api.entropydata.co call the page makes
+     (URL, status, request headers, JSON body).
+  2. Download each endpoint with fetch() inside the page, replaying the same headers the page used.
+  3. Anything still missing is captured by visiting that chart's own page and reading the page's own response.
+Files are only overwritten with valid data; the script exits with an error if any endpoint is still missing.
 """
 import json
 import re
@@ -11,7 +14,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-PAGE = "https://variational.entropyadvisors.com/chart/420c72df-47e0-4e7a-8e76-79db51149c81/settlement-pool-ranking"
+SITE = "https://variational.entropyadvisors.com"
+PAGE = f"{SITE}/chart/420c72df-47e0-4e7a-8e76-79db51149c81/settlement-pool-ranking"
 BASE = "https://api.entropydata.co/public/sites/variational.entropyadvisors.com/charts"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/158.0.0.0 Safari/537.36")
@@ -28,7 +32,11 @@ ENDPOINTS = {
     "pool_states": ("aff12ab3-647f-4172-934e-165ac883483f", 100000),
     "top_pools": ("420c72df-47e0-4e7a-8e76-79db51149c81", 1000),
 }
+CID_TO_NAME = {cid: name for name, (cid, _) in ENDPOINTS.items()}
 KEY_RE = re.compile(r"[?&]v=(\d+)&key=([A-Za-z0-9]+)")
+CID_RE = re.compile(r"charts/([0-9a-f-]{36})/data")
+SKIP_HEADERS = {"cookie", "host", "user-agent", "referer", "origin", "accept-encoding", "content-length",
+                "connection"}
 OUT = Path(__file__).parent / "data"
 
 
@@ -36,54 +44,90 @@ def valid(j) -> bool:
     return isinstance(j, dict) and j.get("columns") and j.get("rows") and j.get("row_count", 0) > 0
 
 
+def save(name, j, how):
+    (OUT / f"{name}.json").write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
+    print(f"OK   {name} [{how}]: {j['row_count']} rows (last row: {j['rows'][-1][0]})")
+
+
 def main() -> int:
     OUT.mkdir(exist_ok=True)
-    seen = []
+    reqs, captured, done = [], {}, set()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_context(user_agent=UA).new_page()
-        page.on("request", lambda r: seen.append(r.url) if "api.entropydata.co" in r.url else None)
-        pairs = []
-        for attempt in range(1, 4):
-            seen.clear()
-            try:
-                page.goto(PAGE, wait_until="networkidle", timeout=90000)
-                page.wait_for_timeout(5000)
-            except Exception as e:  # noqa: BLE001
-                print(f"attempt {attempt}: page load problem: {e}", file=sys.stderr)
-            pairs = [m for u in seen for m in KEY_RE.findall(u)]
-            print(f"attempt {attempt}: {len(seen)} API requests seen, {len(pairs)} with a key")
-            if pairs:
-                break
-            page.wait_for_timeout(5000)
-        if not pairs:
-            print("No API request with a key was seen on the page. Requests seen:", seen[:10], file=sys.stderr)
+        page = browser.new_context(user_agent=UA, locale="en-US").new_page()
+
+        def on_request(r):
+            if "api.entropydata.co" in r.url:
+                reqs.append(r)
+
+        def on_response(r):
+            if "api.entropydata.co" not in r.url:
+                return
+            print(f"page call: HTTP {r.status} {r.url[:150]}")
+            m = CID_RE.search(r.url)
+            if m and r.status == 200 and m.group(1) in CID_TO_NAME:
+                try:
+                    j = r.json()
+                    if valid(j):
+                        captured[m.group(1)] = j
+                except Exception as e:  # noqa: BLE001
+                    print("  could not read body:", e)
+
+        page.on("request", on_request)
+        page.on("response", on_response)
+        page.goto(PAGE, wait_until="networkidle", timeout=90000)
+        page.wait_for_timeout(5000)
+
+        data_reqs = [r for r in reqs if KEY_RE.search(r.url)]
+        if not data_reqs:
+            print("No data request with a key was seen. Calls:", [r.url[:120] for r in reqs], file=sys.stderr)
             print("Page title:", page.title(), file=sys.stderr)
             return 1
-        v, key = pairs[-1]
-        print(f"Using key {key[:4]}... v={v}")
-        failed = []
+        ref = data_reqs[-1]
+        v, key = KEY_RE.search(ref.url).groups()
+        hdrs = {k: val for k, val in ref.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
+        print(f"Using key {key[:4]}... v={v}; replaying headers: {sorted(hdrs)}")
+
+        # 2) page's own response(s) first, then in-page fetch with the page's headers
+        for cid, j in captured.items():
+            save(CID_TO_NAME[cid], j, "page response")
+            done.add(CID_TO_NAME[cid])
         for name, (cid, limit) in ENDPOINTS.items():
+            if name in done:
+                continue
             url = f"{BASE}/{cid}/data?limit={limit}&offset=0&v={v}&key={key}"
-            err = None
-            for attempt in range(1, 4):
+            try:
+                j = page.evaluate(
+                    "async ([u, h]) => { const r = await fetch(u, {headers: h}); "
+                    "if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }", [url, hdrs])
+                if not valid(j):
+                    raise ValueError("empty or malformed response")
+                save(name, j, "in-page fetch")
+                done.add(name)
+            except Exception as e:  # noqa: BLE001
+                print(f"fetch failed for {name}: {str(e).splitlines()[0]}")
+
+        # 3) visit each missing chart's own page and read the page's own response
+        for name, (cid, limit) in ENDPOINTS.items():
+            if name in done:
+                continue
+            captured.pop(cid, None)
+            for path in (f"/chart/{cid}", f"/chart/{cid}/x"):
                 try:
-                    j = page.evaluate("async u => { const r = await fetch(u); "
-                                      "if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }", url)
-                    if not valid(j):
-                        raise ValueError("empty or malformed response")
-                    (OUT / f"{name}.json").write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
-                    print(f"OK   {name}: {j['row_count']} rows (last row: {j['rows'][-1][0] if j['rows'] else '-'})")
-                    err = None
-                    break
+                    page.goto(SITE + path, wait_until="networkidle", timeout=60000)
+                    page.wait_for_timeout(4000)
                 except Exception as e:  # noqa: BLE001
-                    err = e
-                    page.wait_for_timeout(4000 * attempt)
-            if err is not None:
-                failed.append(name)
-                print(f"FAIL {name}: {err}", file=sys.stderr)
+                    print(f"  {name}: page load problem on {path}: {str(e).splitlines()[0]}")
+                if cid in captured:
+                    save(name, captured[cid], f"chart page {path}")
+                    done.add(name)
+                    break
         browser.close()
-    return 1 if failed else 0
+
+    missing = [n for n in ENDPOINTS if n not in done]
+    if missing:
+        print("MISSING:", ", ".join(missing), file=sys.stderr)
+    return 1 if missing else 0
 
 
 if __name__ == "__main__":
