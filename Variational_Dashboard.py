@@ -565,7 +565,7 @@ else:
 kpi_card(r4[3], "Total Settlement Pools", fmt_int(last(d9, "total_pools")),
          f"Activation rate: {last(d9, 'activation_rate'):.1f}%" if not d9.empty else None)
 
-st.divider()
+# st.divider()
 
 # ─────────────────────────── Date range filter ────────────────────────
 PRESETS = {"30D": 30, "90D": 90, "180D": 180, "1Y": 365, "All": None}
@@ -767,7 +767,7 @@ with c2:
     if need(fu, "account data"):
         show(lines(fu, ["daily_active_accounts"], ["DAU"], "Daily Active Accounts", "Accounts", [PRIMARY]))
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Trading Volume ════════════════════════════
 section("Trading Volume", "How much notional value traders move each day, which markets drive it (crypto majors, TradFi/RWA, other) and how the pace changes over time.")
@@ -810,7 +810,7 @@ if need(f1, "volume data"):
     with c2:
         show(lines(f1, ["vol_oi_ratio"], ["Volume / OI"], "Volume-to-Open-Interest Ratio (turnover)", "x", [PRIMARY]))
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Open Interest ═════════════════════════════
 section("Open Interest", "The total value of positions still open. It shows how much exposure traders hold and how that exposure is split across market categories.")
@@ -837,7 +837,7 @@ if need(f1, "open interest data"):
         d["oi_chg"] = d["oi_total"].diff()
         show(bars(d, "date", "oi_chg", "Daily Change in Open Interest", "USD", pn=True))
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Long / Short ══════════════════════════════
 section("Long / Short Positioning", "Whether traders are leaning bullish or bearish: open interest on the long vs short side, and how far the balance tilts.")
@@ -868,7 +868,7 @@ if need(f2, "long/short data"):
         show(bars(mm, "month", "long_short_ratio", "Average Long / Short Ratio by Month", "Ratio",
                   fmt=lambda v: f"{v:.2f}", bar_colors=cols_m, label_idx=[imax, imin]))
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════════ Slippage ══════════════════════════════
 section("Slippage", "The execution cost traders pay on large orders, in basis points, for BTC, ETH, SOL and HYPE. Lower means deeper liquidity.")
@@ -912,7 +912,7 @@ if need(f3, "slippage data"):
                                     for c in ["Mean", "Median", "P95", "Min", "Max", "Latest"]})
     st.caption("Slippage is expressed in basis points (1 bps = 0.01%). Lower means a cheaper execution for traders.")
 
-st.divider()
+# st.divider()
 
 # ═══════════════════════ TradFi / RWA Markets ════════════════════════
 section("TradFi / RWA Markets", "Trading and open interest in real-world-asset markets, split between perpetual contracts and swaps, and how fast this segment is growing.")
@@ -945,7 +945,7 @@ if need(f4, "TradFi data"):
                    colors=[PRIMARY, "#f58518"]))
     st.caption("Swap rows start on 2026-08-31 and show zero volume on market-closed days (typically Saturdays).")
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════════ TVL ═══════════════════════════════════
 section("Total Value Locked (TVL)", "The USD value of capital held in Variational contracts, its components, its peaks and drawdowns, and how efficiently it is used.")
@@ -1043,7 +1043,7 @@ if need(f6, "TVL data"):
     st.caption("`OLP Hedging (EVM)` has a one-day spike on 2026-06-04 (≈$1.3M vs ≈$15K on neighbouring days), "
                "which looks like a data artefact or a one-off event.")
 
-st.divider()
+# st.divider()
 
 # ═══════════════════════ Users & Accounts ════════════════════════════
 section("Users & Accounts", "How many accounts exist, how many are new each day, how many are active, and how loyal the user base is.")
@@ -1119,7 +1119,7 @@ if need(fu, "account data"):
         fig = go.Figure()
         fig.add_bar(x=d[xcol], y=d["new_accounts"], name="New Accounts", marker_color=PRIMARY)
         fig.add_bar(x=d[xcol], y=d["returning"], name="Returning Accounts", marker_color="#f58518")
-        fig.add_scatter(x=d[xcol], y=d["daily_active_accounts"], name="Active Accounts", mode="lines+markers",
+        fig.add_scatter(x=d[xcol], y=d["daily_active_accounts"], name="Active Accounts", mode="lines",
                         line=dict(color="#1a1a1a", width=2))
         fig.update_layout(barmode="stack", title=title, xaxis_title=None, yaxis_title="Accounts")
         return fig
@@ -1147,7 +1147,7 @@ if need(fu, "account data"):
                "The latest week/month/quarter is incomplete. Returning Accounts = Active − New "
                "(new accounts are active in the period they join; Active ≥ New in every row of the data).")
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Capital Flows ═════════════════════════════
 section("Capital Flows (Settlement Pools)", "Net deposits and withdrawals in settlement pools, split between brand-new users and returning users.")
@@ -1173,10 +1173,10 @@ if need(f8, "flow data"):
         show(stack(mm, ["new_user_flow_usd", "returning_user_flow_usd"], ["New users", "Returning users"],
                    "Monthly Flow by User Type", colors=[PRIMARY, "#f58518"], ytitle="USD", x="month"))
     show(lines(f8, ["flow_per_new_account"], ["USD per new account"], "Average First-day Inflow per New Account", "USD", [PRIMARY]))
-    note_box("Positive values are net deposits; negative values are net withdrawals. New-user flow is always ≥ 0; "
-             "returning-user flow is the volatile part and drives most outflow days.")
+    st.caption("Positive values are net deposits; negative values are net withdrawals. New-user flow is always ≥ 0; "
+               "returning-user flow is the volatile part and drives most outflow days.")
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Pool Lifecycle ════════════════════════════
 section("Settlement-Pool Lifecycle", "How settlement pools move between live (funded), dormant (emptied) and unactivated (never funded) states over time.")
@@ -1206,7 +1206,7 @@ if need(f9, "pool lifecycle data"):
     st.caption("Live = activated and holding a balance · Dormant = activated and now empty · "
                "Unactivated = created but never funded.")
 
-st.divider()
+# st.divider()
 
 # ═══════════════════════════ Top Pools ═══════════════════════════════
 section("Top Settlement Pools by Balance", "Who holds the most capital: concentration among the 1,000 largest pools, their balances, lifetime flows and activity.")
@@ -1247,7 +1247,7 @@ if need(d10, "pool snapshot"):
         sc = d10[(d10["lifetime_inflow_usd"] > 0) & (d10["lifetime_outflow_usd"] > 0)]
         fig = px.scatter(sc, x="lifetime_inflow_usd", y="lifetime_outflow_usd", size="balance_usd", color="active_days",
                          hover_name="short", log_x=True, log_y=True, color_continuous_scale="Blues",
-                         title="Lifetime Inflow vs Outflow (bubble = balance, colour = active days)")
+                         title=T("Lifetime Inflow vs Outflow", "(bubble = balance, colour = active days)"))
         fig.update_layout(xaxis_title="Lifetime inflow (USD)", yaxis_title="Lifetime outflow (USD)")
         show(fig)
     with c2:
@@ -1277,7 +1277,7 @@ if need(d10, "pool snapshot"):
     st.caption("Snapshot of the 1,000 largest pools out of ~180K. Addresses are public on-chain data (Arbitrum). "
                "Turnover = (lifetime inflow + outflow) ÷ current balance.")
 
-st.divider()
+# st.divider()
 
 # ═════════════════════════ Data & Checks ═════════════════════════════
 section("Data Explorer & Consistency Checks")
@@ -1294,37 +1294,6 @@ else:
     st.dataframe(dfx, use_container_width=True, hide_index=True)
     st.download_button("⬇️ Download dataset (CSV)", dfx.to_csv(index=False).encode("utf-8"),
                        file_name=f"variational_{pick.lower().replace(' ', '_').replace('/', '')}.csv", mime="text/csv")
-
-with st.expander("Consistency checks between APIs"):
-    rows = []
-
-    def rel(a, b):
-        d = (a - b).abs()
-        return float((d / b.abs().replace(0, np.nan)).max() * 100)
-
-    if not d1.empty and not d2.empty:
-        m = d1.merge(d2, on="date")
-        rows.append(("OI by category (sum) vs long + short OI",
-                     rel(m["oi_total"], m["total_long_oi"] + m["total_short_oi"])))
-        rows.append(("`oi_olp` vs sum of category OI", rel(m["oi_olp"], m["oi_total"])))
-    if not d1.empty and not d4p.empty:
-        m = d1.merge(d4p, on="date", suffixes=("", "_t"))
-        rows.append(("RWA volume (API 1) vs TradFi perp + swap volume (API 4)", rel(m["volume_rwa"], m["volume_total_t"])))
-        rows.append(("RWA OI (API 1) vs TradFi perp + swap OI (API 4)", rel(m["oi_rwa"], m["oi_total_t"])))
-    if not d5.empty and not d1.empty:
-        m = d1.merge(d5, on="date")
-        rows.append(("RWA OI (API 1) vs TradFi taker OI (API 5)", rel(m["oi_rwa"], m["tradfi_taker_oi"])))
-        rows.append(("TradFi taker OI vs OLP OI", rel(d5["tradfi_taker_oi"], d5["olp_oi"])))
-    if not d6.empty:
-        rows.append(("Total TVL vs sum of components", rel(d6["total_tvl_usd"], d6["tvl_sum_components"])))
-    if not d8.empty and not u_daily.empty:
-        m = d8.merge(u_daily, on="date", suffixes=("", "_u"))
-        rows.append(("Cumulative accounts (API 8) vs daily rows of API 7", rel(m["cumulative_accounts"], m["cumulative_accounts_u"])))
-    if rows:
-        st.dataframe(pd.DataFrame(rows, columns=["Check", "Max relative difference (%)"]),
-                     use_container_width=True, hide_index=True,
-                     column_config={"Max relative difference (%)": st.column_config.NumberColumn(format="%.4f")})
-    st.caption("Values near 0 mean the two sources agree. Small non-zero values usually come from rounding or timing.")
 
 if LOAD_ERRORS:
     with st.expander("⚠️ APIs that failed to load"):
