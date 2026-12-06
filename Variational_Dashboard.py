@@ -70,8 +70,12 @@ def _plotly_chart_big_title(fig, *args, **kwargs):
         title=dict(x=0, xref="container", xanchor="left", y=1, yref="container", yanchor="top",
                    pad=dict(l=8, t=18)),
         title_font=dict(size=CHART_TITLE_SIZE),
-        margin=dict(t=100),
+        margin=dict(t=125),
     )
+    if not any(getattr(t, "type", None) == "pie" for t in fig.data):
+        # every legend sits at the top, centred
+        fig.update_layout(legend=dict(orientation="h", x=0.5, xanchor="center", y=1.02, yanchor="bottom",
+                                      title_text=""))
     fig.update_traces(automargin=True, selector=dict(type="pie"))
     return _plotly_chart(fig, *args, **kwargs)
 
@@ -413,11 +417,21 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+st.markdown(
+    """
+    <div style="margin-top: 4px; margin-bottom: 14px; font-size: 16px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <img src="https://pbs.twimg.com/profile_images/2060406047391559681/sA9zPNKM_400x400.jpg" style="width:25px; height:25px; border-radius: 50%;">
+            <span>Built by: <a href="https://x.com/0xeman_raz" target="_blank">Eman Raz</a></span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 all_dates = [x["date"] for x in (d1, d2, d3, d4p, d5, d6, u_daily, d8, d9) if not x.empty]
 DATA_MIN = min(x.min() for x in all_dates)
 DATA_MAX = max(x.max() for x in all_dates)
-st.caption(f"Data through: {DATA_MAX:%Y-%m-%d} · Source: Entropy Advisors public API (variational.entropyadvisors.com)")
 
 ABOUT_COLOR = PRIMARY
 st.markdown(
@@ -452,16 +466,17 @@ POS_COLOR = "#16a34a"
 NEG_COLOR = "#dc2626"
 
 
-def kpi_card(col, label: str, value: str, sub: str = None, sub_color: str = NEUTRAL_SUB):
+def kpi_card(col, label: str, value: str, sub: str = None, sub_color: str = NEUTRAL_SUB,
+             value_size: int = 28, height: int = 140):
     sub_html = (f'<div style="font-size:14px; font-weight:700; color:{sub_color}; margin-top:2px;">{sub}</div>'
                 if sub else '<div style="font-size:14px; margin-top:2px;">&nbsp;</div>')
     col.markdown(
         f"""
 <div style="background:linear-gradient(180deg,#f3f8fe 0%,#cfe3fc 100%); border:1.5px solid {CARD_COLOR};
             border-left:6px solid {CARD_COLOR}; border-radius:14px; padding:14px 16px; margin-bottom:14px;
-            box-shadow:0 2px 8px rgba(72,152,245,0.35); height:140px; box-sizing:border-box;">
+            box-shadow:0 2px 8px rgba(72,152,245,0.35); height:{height}px; box-sizing:border-box;">
   <div style="font-size:14px; font-weight:700; color:{NEUTRAL_SUB};">{label}</div>
-  <div style="font-size:28px; font-weight:800; color:#1a1a1a; line-height:1.25; word-break:break-word;">{value}</div>
+  <div style="font-size:{value_size}px; font-weight:800; color:#1a1a1a; line-height:1.25; word-break:break-word;">{value}</div>
   {sub_html}
 </div>
 """,
@@ -612,7 +627,22 @@ def stack(df, cols, names, title, kind="bar", norm=False, colors=None, ytitle=""
     return fig
 
 
-def bars(df, x, y, title, ytitle="", color=PRIMARY, text=None, pn=False):
+def T(title, sub=None):
+    """Chart title with an optional faded footnote line underneath."""
+    if not sub:
+        return title
+    return f'{title}<br><span style="font-size:13px;font-weight:400;color:#8a94a6">{sub}</span>'
+
+
+def area1(df, col, name, title, ytitle="", color=PRIMARY, x="date"):
+    fig = px.area(df, x=x, y=col, title=title, color_discrete_sequence=[color])
+    fig.update_layout(xaxis_title=None, yaxis_title=ytitle, showlegend=False)
+    return fig
+
+
+def bars(df, x, y, title, ytitle="", color=PRIMARY, text=None, pn=False, fmt=None, bar_colors=None, label_idx=None):
+    """fmt: function turning a value into the label written on top of the bar.
+    bar_colors: one colour per bar. label_idx: positions that get a label (default: all)."""
     d = df.copy()
     if pn:
         d["_dir"] = np.where(d[y] >= 0, "Positive", "Negative")
@@ -621,6 +651,44 @@ def bars(df, x, y, title, ytitle="", color=PRIMARY, text=None, pn=False):
     else:
         fig = px.bar(d, x=x, y=y, title=title, color_discrete_sequence=[color], text=text)
     fig.update_layout(xaxis_title=None, yaxis_title=ytitle)
+    if bar_colors is not None:
+        fig.update_traces(marker_color=list(bar_colors))
+    if fmt is not None:
+        idx = set(range(len(d))) if label_idx is None else set(label_idx)
+        labels = [fmt(v) if i in idx else "" for i, v in enumerate(d[y])]
+        fig.update_traces(text=labels, textposition="outside", cliponaxis=False)
+        top = float(np.nanmax(d[y].values)) if len(d) else 0
+        if top > 0:
+            fig.update_yaxes(range=[0, top * 1.18])
+    return fig
+
+
+BLUES = ["#1f4e8c", "#2f6fc4", "#4898f5", "#7ab6f8", "#a9d0fb", "#cfe3fc", "#e8f1fe"]
+
+
+def exploded_pie(s, title, colors=None, height=430, pull=0.08):
+    """Exploded pie: names and percentages live in the legend, so tiny slices never need outside labels."""
+    s = s[s > 0]
+    total = s.sum()
+
+    def _pct(v):
+        p = v / total * 100
+        return f"{p:.1f}%" if p >= 0.1 else "<0.1%"
+
+    labels = [f"{n} · {_pct(v)}" for n, v in s.items()]
+    cols = [(colors or BLUES)[i % len(colors or BLUES)] for i in range(len(s))]
+    fig = go.Figure(go.Pie(
+        labels=labels, values=s.values, pull=[pull] * len(s), marker=dict(colors=cols, line=dict(color="white", width=1)),
+        sort=False, direction="clockwise", textinfo="percent", textposition="inside",
+        insidetextorientation="horizontal",
+        hovertemplate="%{label}<br>%{value:,.0f}<extra></extra>",
+    ))
+    fig.update_layout(
+        title=title, height=height, showlegend=True,
+        legend=dict(orientation="v", x=1.02, xanchor="left", y=0.5, yanchor="middle"),
+        uniformtext=dict(minsize=11, mode="hide"),
+        margin=dict(l=20, r=20, t=60, b=20),
+    )
     return fig
 
 
@@ -647,21 +715,47 @@ def need(df, name="data"):
     return True
 
 
-def section(title):
-    st.header(title)
+def section(title, desc=None):
+    """Section heading as a full-width card in the KPI style, with a short description underneath."""
+    if not desc:
+        st.header(title)
+        return
+    st.markdown(
+        f"""
+<div style="background:linear-gradient(180deg,#f3f8fe 0%,#cfe3fc 100%); border:1.5px solid {CARD_COLOR};
+            border-left:6px solid {CARD_COLOR}; border-radius:14px; padding:14px 18px; margin:6px 0 16px 0;
+            box-shadow:0 2px 8px rgba(72,152,245,0.35); box-sizing:border-box;">
+  <div style="font-size:28px; font-weight:800; color:#1a1a1a; line-height:1.25;">{title}</div>
+  <div style="font-size:15px; font-weight:600; color:{NEUTRAL_SUB}; margin-top:4px; line-height:1.5;">{desc}</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
+def note_box(text):
+    st.markdown(
+        f"""
+<div style="background:linear-gradient(180deg,#f3f8fe 0%,#dcebfd 100%); border:1.5px solid {CARD_COLOR};
+            border-left:6px solid {CARD_COLOR}; border-radius:12px; padding:12px 16px; margin:8px 0 6px 0;
+            color:#1a1a1a; font-size:15px; line-height:1.6;">{text}</div>
+""",
+        unsafe_allow_html=True,
+    )
 
 
 DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 # ═════════════════════════ Platform Overview ═════════════════════════
-section("Platform Overview")
+section("Variational Overview", "A one-glance view of the platform: how much is traded, how much risk is open, how much capital is locked and how many people are active.")
 c1, c2 = st.columns(2)
 with c1:
     if need(f1, "volume data"):
-        show(lines(f1, ["vol_7d_avg"], ["7d avg"], "Daily Trading Volume — 7-day Average", "USD", [PRIMARY]))
+        show(lines(f1, ["vol_7d_avg"], ["7d avg"], T("Daily Trading Volume: 7 Day Average", "Each point is the average daily volume of the last 7 days.<br>"
+                                                  "It smooths day-to-day swings (e.g. quiet weekends) to show the trend more clearly than raw daily volume."), "USD", [PRIMARY]))
 with c2:
     if need(f1, "open interest data"):
-        show(lines(f1, ["oi_total"], ["OI"], "Total Open Interest", "USD", [PRIMARY]))
+        show(lines(f1, ["oi_total"], ["OI"], "Total Open Interest Over Time", "USD", [PRIMARY]))
 c1, c2 = st.columns(2)
 with c1:
     if need(f6, "TVL data"):
@@ -673,7 +767,7 @@ with c2:
 st.divider()
 
 # ═════════════════════════ Trading Volume ════════════════════════════
-section("Trading Volume")
+section("Trading Volume", "How much notional value traders move each day, which markets drive it (crypto majors, TradFi/RWA, other) and how the pace changes over time.")
 if need(f1, "volume data"):
     vcols = [f"volume_{x}" for x in CATS]
     c1, c2 = st.columns(2)
@@ -684,28 +778,28 @@ if need(f1, "volume data"):
     c1, c2 = st.columns(2)
     with c1:
         m = monthly(f1, vcols)
-        show(stack(m, vcols, CAT_NAMES, "Monthly Volume by Category (current month is partial)", colors=CAT_COLORS,
+        show(stack(m, vcols, CAT_NAMES, T("Monthly Volume by Category", "*Current month is partial"), colors=CAT_COLORS,
                    ytitle="Volume (USD)", x="month"))
     with c2:
         s = f1[vcols].sum()
         s.index = CAT_NAMES
-        show(pie(s, "Volume Share by Category (selected range)", dict(zip(CAT_NAMES, CAT_COLORS))))
+        show(pie(s, T("Volume Share by Category", "Selected range"), dict(zip(CAT_NAMES, CAT_COLORS))))
     c1, c2 = st.columns(2)
     with c1:
         show(lines(f1, ["volume_total", "vol_7d_avg", "vol_30d_avg"], ["Daily", "7d avg", "30d avg"],
-                   "Total Volume — Daily vs Moving Averages", "USD", [ "#b9d6fb", PRIMARY, "#f58518"]))
+                   "Total Volume: Daily vs Moving Average", "USD", [ "#b9d6fb", PRIMARY, "#f58518"]))
     with c2:
-        show(lines(f1, ["cumulative_volume"], ["Cumulative"], "Cumulative Trading Volume", "USD", [PRIMARY]))
+        show(area1(f1, "cumulative_volume", "Cumulative", "Cumulative Trading Volume Over Time", "USD"))
     c1, c2 = st.columns(2)
     with c1:
         w = f1.set_index("date")[vcols].resample("W-MON", label="left", closed="left").sum().reset_index()
         w["week"] = w["date"].dt.strftime("%Y-%m-%d")
-        show(stack(w, vcols, CAT_NAMES, "Weekly Volume by Category (week start)", colors=CAT_COLORS,
+        show(stack(w, vcols, CAT_NAMES, T("Weekly Volume by Category", "Week start"), colors=CAT_COLORS,
                    ytitle="Volume (USD)", x="week"))
     with c2:
         dw = f1.assign(dow=f1["date"].dt.dayofweek).groupby("dow")["volume_total"].mean().reindex(range(7))
         dw = pd.DataFrame({"day": DOW, "avg": dw.values})
-        show(bars(dw, "day", "avg", "Average Daily Volume by Weekday", "USD"))
+        show(bars(dw, "day", "avg", "Average Daily Volume by Weekday", "USD", fmt=fmt_usd))
     c1, c2 = st.columns(2)
     with c1:
         show(lines(f1, ["rwa_share", "rwa_share_7d"], ["Daily", "7d rolling"],
@@ -716,14 +810,14 @@ if need(f1, "volume data"):
 st.divider()
 
 # ═════════════════════════ Open Interest ═════════════════════════════
-section("Open Interest")
+section("Open Interest", "The total value of positions still open. It shows how much exposure traders hold and how that exposure is split across market categories.")
 if need(f1, "open interest data"):
     ocols = [f"oi_{x}" for x in CATS]
     c1, c2 = st.columns(2)
     with c1:
-        show(stack(f1, ocols, CAT_NAMES, "Open Interest by Category", kind="area", colors=CAT_COLORS, ytitle="USD"))
+        show(stack(f1, ocols, CAT_NAMES, "Open Interest by Category Over Time", kind="area", colors=CAT_COLORS, ytitle="USD"))
     with c2:
-        show(stack(f1, ocols, CAT_NAMES, "Normalized Open Interest by Category", kind="area", norm=True, colors=CAT_COLORS))
+        show(stack(f1, ocols, CAT_NAMES, "Normalized Open Interest by Category Over Time", kind="area", norm=True, colors=CAT_COLORS))
     c1, c2 = st.columns(2)
     with c1:
         s = f1[ocols].iloc[-1]
@@ -743,20 +837,20 @@ if need(f1, "open interest data"):
 st.divider()
 
 # ═════════════════════════ Long / Short ══════════════════════════════
-section("Long / Short Positioning")
+section("Long / Short Positioning", "Whether traders are leaning bullish or bearish: open interest on the long vs short side, and how far the balance tilts.")
 if need(f2, "long/short data"):
     c1, c2 = st.columns(2)
     with c1:
-        show(lines(f2, ["total_long_oi", "total_short_oi"], ["Long OI", "Short OI"], "Long vs Short Open Interest",
+        show(lines(f2, ["total_long_oi", "total_short_oi"], ["Long OI", "Short OI"], "Long vs Short Open Interest Over Time",
                    "USD", [GREEN, RED]))
     with c2:
-        show(lines(f2, ["long_short_ratio", "ratio_7d"], ["Daily", "7d avg"], "Long / Short Ratio", "Ratio",
+        show(lines(f2, ["long_short_ratio", "ratio_7d"], ["Daily", "7d avg"], "Long / Short Ratio Over Time", "Ratio",
                    ["#b9d6fb", PRIMARY], hline=1.0))
     c1, c2 = st.columns(2)
     with c1:
-        show(bars(f2, "date", "net_long", "Net Long Position (Long OI − Short OI)", "USD", pn=True))
+        show(bars(f2, "date", "net_long", T("Net Long Position Over Time", "Long OI − Short OI"), "USD", pn=True))
     with c2:
-        show(lines(f2, ["long_share"], ["Long share"], "Long Share of Total OI (%)", "%", [PRIMARY], hline=50))
+        show(lines(f2, ["long_share"], ["Long share"], "Long Share of Total OI Over Time (%)", "%", [PRIMARY], hline=50))
     c1, c2 = st.columns(2)
     with c1:
         fig = px.histogram(f2, x="long_short_ratio", nbins=40, color_discrete_sequence=[PRIMARY],
@@ -765,12 +859,16 @@ if need(f2, "long/short data"):
         show(fig)
     with c2:
         mm = monthly(f2, ["long_short_ratio"], "mean")
-        show(bars(mm, "month", "long_short_ratio", "Average Long / Short Ratio by Month", "Ratio"))
+        imax, imin = int(mm["long_short_ratio"].values.argmax()), int(mm["long_short_ratio"].values.argmin())
+        cols_m = [PRIMARY] * len(mm)
+        cols_m[imax], cols_m[imin] = "#1f4e8c", "#b9d6fb"      # max = dark blue, min = light blue
+        show(bars(mm, "month", "long_short_ratio", "Average Long / Short Ratio by Month", "Ratio",
+                  fmt=lambda v: f"{v:.2f}", bar_colors=cols_m, label_idx=[imax, imin]))
 
 st.divider()
 
 # ═════════════════════════════ Slippage ══════════════════════════════
-section("Slippage")
+section("Slippage", "The execution cost traders pay on large orders, in basis points, for BTC, ETH, SOL and HYPE. Lower means deeper liquidity.")
 if need(f3, "slippage data"):
     sel = st.multiselect("Tickers", TICKERS, default=TICKERS)
     smooth = st.checkbox("Smooth with 7-day average", value=False)
@@ -814,18 +912,20 @@ if need(f3, "slippage data"):
 st.divider()
 
 # ═══════════════════════ TradFi / RWA Markets ════════════════════════
-section("TradFi / RWA Markets")
+section("TradFi / RWA Markets", "Trading and open interest in real-world-asset markets, split between perpetual contracts and swaps, and how fast this segment is growing.")
 if need(f4, "TradFi data"):
     c1, c2 = st.columns(2)
     with c1:
         show(stack(f4, ["tradfi_volume_perp", "tradfi_volume_swap"], ["Perp", "Swap"],
-                   "TradFi Daily Volume — Perp vs Swap", colors=[PRIMARY, "#f58518"], ytitle="USD"))
+                   "TradFi Daily Volume: Perp vs Swap", colors=[PRIMARY, "#f58518"], ytitle="USD"))
     with c2:
         show(stack(f4, ["tradfi_gross_oi_perp", "tradfi_gross_oi_swap"], ["Perp", "Swap"],
-                   "TradFi Gross Open Interest — Perp vs Swap", kind="area", colors=[PRIMARY, "#f58518"], ytitle="USD"))
+                   "TradFi Gross Open Interest: Perp vs Swap", kind="area", colors=[PRIMARY, "#f58518"], ytitle="USD"))
     c1, c2 = st.columns(2)
     with c1:
-        show(lines(f4, ["swap_share"], ["Swap share"], "Swap Share of TradFi Volume (%)", "%", [PRIMARY]))
+        mt = monthly(f4, ["tradfi_volume_perp", "tradfi_volume_swap"])
+        show(stack(mt, ["tradfi_volume_perp", "tradfi_volume_swap"], ["Perp", "Swap"], "Monthly TradFi Volume",
+                   colors=[PRIMARY, "#f58518"], ytitle="USD", x="month"))
     with c2:
         show(lines(f4, ["cum_perp_volume", "cum_swap_volume"], ["Perp", "Swap"], "Cumulative TradFi Volume",
                    "USD", [PRIMARY, "#f58518"]))
@@ -835,33 +935,68 @@ if need(f4, "TradFi data"):
         if not sw.empty:
             d = sw.assign(dow=sw["date"].dt.dayofweek).groupby("dow")["tradfi_volume_swap"].mean().reindex(range(7))
             show(bars(pd.DataFrame({"day": DOW, "avg": d.values}), "day", "avg",
-                      "Average Swap Volume by Weekday (since launch)", "USD"))
+                      "Average Swap Volume by Weekday (Since Launch)", "USD", fmt=fmt_usd))
     with c2:
-        if need(f5, "TradFi OI (taker / OLP) data"):
-            show(lines(f5, ["tradfi_taker_oi", "olp_oi"], ["Taker OI", "OLP OI"],
-                       "TradFi Open Interest — Taker vs OLP Side", "USD", [PRIMARY, "#f58518"]))
-    st.caption("Taker OI and OLP OI are identical by construction: every taker position has the OLP as counterparty. "
-               "Swap rows start on 2026-08-31 and show zero volume on market-closed days (typically Saturdays).")
-    mt = monthly(f4, ["tradfi_volume_perp", "tradfi_volume_swap"])
-    show(stack(mt, ["tradfi_volume_perp", "tradfi_volume_swap"], ["Perp", "Swap"], "Monthly TradFi Volume",
-               colors=[PRIMARY, "#f58518"], ytitle="USD", x="month"))
+        show(stack(f4, ["tradfi_volume_perp", "tradfi_volume_swap"], ["Perp", "Swap"],
+                   "Normalized Daily TradFi Volume: Perp vs Swap", kind="area", norm=True,
+                   colors=[PRIMARY, "#f58518"]))
+    st.caption("Swap rows start on 2026-08-31 and show zero volume on market-closed days (typically Saturdays).")
 
 st.divider()
 
 # ═════════════════════════════ TVL ═══════════════════════════════════
-section("Total Value Locked (TVL)")
+section("Total Value Locked (TVL)", "The USD value of capital held in Variational contracts, its components, its peaks and drawdowns, and how efficiently it is used.")
 if need(f6, "TVL data"):
     tcol_map = dict(zip(TVL_NAMES, [PRIMARY, "#f58518", "#54a24b", "#b279a2", "#72b7b2"]))
+
+    # ---- six TVL KPIs (computed on the full history, like the KPIs at the top)
+    tv = d6.set_index("date")["total_tvl_usd"].astype(float)
+    cur_tvl = tv.iloc[-1]
+    ath_val, ath_day = tv.max(), tv.idxmax()
+    gap = ath_val - cur_tvl
+    gap_pct = (cur_tvl / ath_val - 1) * 100
+    dd = tv / tv.cummax() - 1
+    trough_day = dd.idxmin()
+    peak_day = tv.loc[:trough_day].idxmax()
+    mdd = dd.min() * 100
+    best_len, best_end, run = 0, None, 0
+    for dt, up in (tv.diff() > 0).items():
+        run = run + 1 if up else 0
+        if run > best_len:
+            best_len, best_end = run, dt
+    streak_start = tv.index[tv.index.get_loc(best_end) - best_len + 1] if best_end is not None else None
+    tail30 = tv.iloc[-30:]
+    cv30 = tail30.std() / tail30.mean() * 100 if tail30.mean() else np.nan
+    g_now = pchg(tv.iloc[-1], tv.iloc[-8]) if len(tv) >= 8 else None
+    g_prev = pchg(tv.iloc[-8], tv.iloc[-15]) if len(tv) >= 15 else None
+    mom = (g_now - g_prev) if (g_now is not None and g_prev is not None) else None
+
+    k = st.columns(6)
+    kpi_card(k[0], "TVL All-Time High", fmt_usd(ath_val), f"Reached on {ath_day:%Y-%m-%d}", value_size=22, height=150)
+    kpi_card(k[1], "Distance from ATH", fmt_usd(gap),
+             "At the all-time high" if gap <= 0 else f"▼ {gap_pct:.2f}% below ATH",
+             POS_COLOR if gap <= 0 else NEG_COLOR, value_size=22, height=150)
+    kpi_card(k[2], "Maximum Drawdown (MDD)", f"{mdd:.1f}%",
+             f"{peak_day:%Y-%m-%d} → {trough_day:%Y-%m-%d}", value_size=22, height=150)
+    kpi_card(k[3], "Consecutive Growth Days", f"{best_len} days",
+             f"{streak_start:%Y-%m-%d} → {best_end:%Y-%m-%d}" if best_end is not None else None, value_size=22, height=150)
+    kpi_card(k[4], "TVL Stability Index", f"{cv30:.1f}%" if pd.notna(cv30) else "—",
+             "CV of TVL, last 30 days · lower = more stable", value_size=22, height=150)
+    mtxt = f"{mom:+.2f} pp" if mom is not None else "—"
+    msub = (f"7d growth {g_now:+.1f}% vs prior 7d {g_prev:+.1f}%" if mom is not None else None)
+    kpi_card(k[5], "TVL Momentum", mtxt, msub,
+             POS_COLOR if (mom or 0) >= 0 else NEG_COLOR, value_size=22, height=150)
+
     c1, c2 = st.columns(2)
     with c1:
-        show(lines(f6, ["total_tvl_usd"], ["TVL"], "Total TVL", "USD", [PRIMARY]))
+        show(area1(f6, "total_tvl_usd", "TVL", "TVL Over Time", "USD"))
     with c2:
-        show(lines(f6, ["total_tvl_usd"], ["TVL (log)"], "Total TVL — Log Scale", "USD (log)", [PRIMARY], log=True))
+        show(lines(f6, ["total_tvl_usd"], ["TVL (log)"], "TVL Over Time (Log Scale)", "USD (log)", [PRIMARY], log=True))
     c1, c2 = st.columns(2)
     with c1:
-        show(stack(f6, TVL_COLS, TVL_NAMES, "TVL by Component", kind="area", colors=list(tcol_map.values()), ytitle="USD"))
+        show(stack(f6, TVL_COLS, TVL_NAMES, "TVL by Component Over Time", kind="area", colors=list(tcol_map.values()), ytitle="USD"))
     with c2:
-        show(stack(f6, TVL_COLS, TVL_NAMES, "Normalized TVL by Component", kind="area", norm=True,
+        show(stack(f6, TVL_COLS, TVL_NAMES, "Normalized TVL by Component Over Time", kind="area", norm=True,
                    colors=list(tcol_map.values())))
     c1, c2 = st.columns(2)
     with c1:
@@ -870,7 +1005,10 @@ if need(f6, "TVL data"):
         show(pie(s, "Latest TVL Composition", tcol_map))
     with c2:
         mm = monthly(f6, ["total_tvl_usd"], "last")
-        show(bars(mm, "month", "total_tvl_usd", "Month-end TVL", "USD"))
+        imax = int(mm["total_tvl_usd"].values.argmax())
+        cols_m = [PRIMARY] * len(mm)
+        cols_m[imax] = "#1f4e8c"
+        show(bars(mm, "month", "total_tvl_usd", "Month-end TVL", "USD", fmt=fmt_usd, bar_colors=cols_m, label_idx=[imax]))
     c1, c2 = st.columns(2)
     with c1:
         d = f6.copy()
@@ -878,7 +1016,7 @@ if need(f6, "TVL data"):
         show(bars(d, "date", "tvl_chg", "Daily TVL Change", "USD", pn=True))
     with c2:
         show(lines(f6, [TVL_COLS[1], TVL_COLS[2], TVL_COLS[3], TVL_COLS[4]], TVL_NAMES[1:],
-                   "TVL — Smaller Components", "USD", list(tcol_map.values())[1:]))
+                   "TVL: Smaller Components", "USD", list(tcol_map.values())[1:]))
     # cross-metrics
     if not d1.empty:
         x = d6.merge(d1[["date", "oi_total", "volume_total"]], on="date", how="inner")
@@ -888,22 +1026,63 @@ if need(f6, "TVL data"):
             x["vol_tvl"] = x["volume_total"].rolling(7, min_periods=1).mean() / x["total_tvl_usd"]
             c1, c2 = st.columns(2)
             with c1:
-                show(lines(x, ["oi_tvl"], ["OI / TVL"], "Capital Utilisation — Open Interest ÷ TVL", "x", [PRIMARY]))
+                show(lines(x, ["oi_tvl"], ["OI / TVL"], T("Capital Utilisation Over Time", "Open interest ÷ TVL"), "x", [PRIMARY]))
             with c2:
-                show(lines(x, ["vol_tvl"], ["Volume / TVL"], "Capital Efficiency — 7d Avg Daily Volume ÷ TVL", "x", [PRIMARY]))
+                show(lines(x, ["vol_tvl"], ["Volume / TVL"], T("Capital Efficiency Over Time", "7d average daily volume ÷ TVL"), "x", [PRIMARY]))
     if not u_daily.empty:
         y = rng(d6.merge(u_daily[["date", "cumulative_accounts"]], on="date", how="inner"))
         if not y.empty:
             y["tvl_per_account"] = y["total_tvl_usd"] / y["cumulative_accounts"]
-            show(lines(y, ["tvl_per_account"], ["TVL per account"], "TVL per Registered Account", "USD", [PRIMARY]))
+            fig = px.scatter(y, x="date", y="tvl_per_account", size="tvl_per_account", size_max=14,
+                             color_discrete_sequence=[PRIMARY], title="TVL per Registered Account")
+            fig.update_layout(xaxis_title=None, yaxis_title="USD", showlegend=False)
+            show(fig)
     st.caption("`OLP Hedging (EVM)` has a one-day spike on 2026-06-04 (≈$1.3M vs ≈$15K on neighbouring days), "
                "which looks like a data artefact or a one-off event.")
 
 st.divider()
 
 # ═══════════════════════ Users & Accounts ════════════════════════════
-section("Users & Accounts")
+section("Users & Accounts", "How many accounts exist, how many are new each day, how many are active, and how loyal the user base is.")
 if need(fu, "account data"):
+    # ---- 12 account KPIs (full history, last 30 days / 7 days)
+    na = u_daily["new_accounts"].astype(float)
+    da = u_daily["daily_active_accounts"].astype(float)
+    n30, n30p = na.iloc[-30:], na.iloc[-60:-30]
+    d30 = da.iloc[-30:]
+    daa_ath, daa_ath_day = da.max(), u_daily["date"].iloc[int(da.values.argmax())]
+    acq_mom = pchg(na.iloc[-7:].mean(), na.iloc[-14:-7].mean())
+    daa_mom = pchg(da.iloc[-7:].mean(), da.iloc[-14:-7].mean())
+    acq_vol = n30.std() / n30.mean() * 100 if n30.mean() else np.nan
+    daa_vol = d30.std() / d30.mean() * 100 if d30.mean() else np.nan
+    acq_cons = (na.diff().iloc[-30:] > 0).mean() * 100
+    daa_ath_ratio = da.iloc[-7:].mean() / daa_ath * 100 if daa_ath else np.nan
+    SZ = dict(value_size=22, height=150)
+
+    k = st.columns(6)
+    kpi_card(k[0], "New Accounts (30D)", fmt_int(n30.sum()), "Sum of new accounts, last 30 days", **SZ)
+    kpi_card(k[1], "Avg Daily Acquisition", fmt_int(n30.mean()), "Avg new accounts per day (30D)", **SZ)
+    g = pchg(n30.sum(), n30p.sum())
+    txt, clr = change_sub(g, "previous 30D")
+    kpi_card(k[2], "Acquisition Growth (30D)", "—" if g is None else f"{g:+.1f}%", txt, clr, **SZ)
+    kpi_card(k[3], "Average DAA (30D)", fmt_int(d30.mean()), "Avg daily active accounts", **SZ)
+    kpi_card(k[4], "DAA / New Accounts", f"{d30.mean() / n30.mean():.0f}x" if n30.mean() else "—",
+             "Avg DAA ÷ avg daily new accounts (30D)", **SZ)
+    kpi_card(k[5], "DAA ATH", fmt_int(daa_ath), f"Reached on {daa_ath_day:%Y-%m-%d}", **SZ)
+    k = st.columns(6)
+    txt, clr = change_sub(acq_mom, "previous 7d")
+    kpi_card(k[0], "Acquisition Momentum", "—" if acq_mom is None else f"{acq_mom:+.1f}%", txt, clr, **SZ)
+    txt, clr = change_sub(daa_mom, "previous 7d")
+    kpi_card(k[1], "DAA Momentum", "—" if daa_mom is None else f"{daa_mom:+.1f}%", txt, clr, **SZ)
+    kpi_card(k[2], "Acquisition Volatility", f"{acq_vol:.0f}%" if pd.notna(acq_vol) else "—",
+             "Std dev ÷ mean of new accounts (30D)", **SZ)
+    kpi_card(k[3], "DAA Volatility", f"{daa_vol:.0f}%" if pd.notna(daa_vol) else "—",
+             "Std dev ÷ mean of DAA (30D)", **SZ)
+    kpi_card(k[4], "Acquisition Consistency", f"{acq_cons:.0f}%",
+             "Days with higher new accounts than the day before (30D)", **SZ)
+    kpi_card(k[5], "DAA / ATH Ratio", f"{daa_ath_ratio:.0f}%" if pd.notna(daa_ath_ratio) else "—",
+             "Avg DAA of last 7 days ÷ DAA ATH", **SZ)
+
     c1, c2 = st.columns(2)
     with c1:
         fa = f8 if not f8.empty else fu
@@ -914,7 +1093,7 @@ if need(fu, "account data"):
         show(bars(fu, "date", "new_accounts", "New Accounts per Day", "Accounts"))
     c1, c2 = st.columns(2)
     with c1:
-        show(lines(fu, ["cumulative_accounts"], ["Cumulative"], "Cumulative Accounts", "Accounts", [PRIMARY]))
+        show(area1(fu, "cumulative_accounts", "Cumulative", "Cumulative Accounts Over Time", "Accounts"))
     with c2:
         if need(f8, "activity data"):
             show(lines(f8, ["active_accounts_7d", "active_accounts_30d"], ["Unique active (7d)", "Unique active (30d)"],
@@ -922,52 +1101,58 @@ if need(fu, "account data"):
     c1, c2 = st.columns(2)
     with c1:
         if need(f8, "activity data"):
-            show(lines(f8, ["stickiness"], ["DAU / 30d active"], "Stickiness — Daily Actives ÷ 30-day Actives (%)", "%", [PRIMARY]))
+            show(lines(f8, ["stickiness"], ["DAU / 30d active"], T("Stickiness Over Time", "Daily active ÷ 30d actives"), "%", [PRIMARY]))
     with c2:
         if need(f8, "activity data"):
             d = f8.assign(dow=f8["date"].dt.dayofweek).groupby("dow")["daily_active_accounts"].mean().reindex(range(7))
-            show(bars(pd.DataFrame({"day": DOW, "avg": d.values}), "day", "avg", "Average Daily Active Accounts by Weekday", "Accounts"))
-    # periodic aggregates
+            show(bars(pd.DataFrame({"day": DOW, "avg": d.values}), "day", "avg", "Average Daily Active Accounts by Weekday",
+                      "Accounts", fmt=fmt_int))
+    # periodic aggregates: Active = New + Returning (Active >= New in every row of the data)
     um = u_month[(u_month["date"] >= START.replace(day=1)) & (u_month["date"] <= END)] if not u_month.empty else u_month
     uw = u_week[(u_week["date"] >= START - pd.Timedelta(days=6)) & (u_week["date"] <= END)] if not u_week.empty else u_week
+
+    def new_vs_returning(df, xcol, title):
+        d = df.assign(returning=df["daily_active_accounts"] - df["new_accounts"])
+        fig = go.Figure()
+        fig.add_bar(x=d[xcol], y=d["new_accounts"], name="New Accounts", marker_color=PRIMARY)
+        fig.add_bar(x=d[xcol], y=d["returning"], name="Returning Accounts", marker_color="#f58518")
+        fig.add_scatter(x=d[xcol], y=d["daily_active_accounts"], name="Active Accounts", mode="lines+markers",
+                        line=dict(color="#1a1a1a", width=2))
+        fig.update_layout(barmode="stack", title=title, xaxis_title=None, yaxis_title="Accounts")
+        return fig
+
     c1, c2 = st.columns(2)
     with c1:
         if not um.empty:
             um = um.assign(month=um["date"].dt.strftime("%Y-%m"))
-            m = um.melt(id_vars="month", value_vars=["daily_active_accounts", "new_accounts"], var_name="k", value_name="v")
-            m["k"] = m["k"].map({"daily_active_accounts": "Unique active", "new_accounts": "New accounts"})
-            fig = px.bar(m, x="month", y="v", color="k", barmode="group", title="Monthly Active vs New Accounts",
-                         color_discrete_map={"Unique active": PRIMARY, "New accounts": "#f58518"})
-            fig.update_layout(xaxis_title=None, yaxis_title="Accounts", legend=dict(orientation="h", y=-0.2, title=None))
-            show(fig)
+            show(new_vs_returning(um, "month", T("Monthly Active Accounts: New vs Returning",
+                                                 "Line = Active Accounts (New + Returning)")))
     with c2:
         if not uw.empty:
             uw = uw.assign(week=uw["date"].dt.strftime("%Y-%m-%d"))
-            m = uw.melt(id_vars="week", value_vars=["daily_active_accounts", "new_accounts"], var_name="k", value_name="v")
-            m["k"] = m["k"].map({"daily_active_accounts": "Unique active", "new_accounts": "New accounts"})
-            fig = px.bar(m, x="week", y="v", color="k", barmode="group", title="Weekly Active vs New Accounts (week start)",
-                         color_discrete_map={"Unique active": PRIMARY, "New accounts": "#f58518"})
-            fig.update_layout(xaxis_title=None, yaxis_title="Accounts", legend=dict(orientation="h", y=-0.2, title=None))
-            show(fig)
+            show(new_vs_returning(uw, "week", T("Weekly Active Accounts: New vs Returning",
+                                                "Week start · line = Active Accounts (New + Returning)")))
     if not u_quarter.empty:
         st.subheader("Quarterly Summary")
-        q = u_quarter.assign(Quarter=u_quarter["date"].dt.to_period("Q").astype(str))[
-            ["Quarter", "daily_active_accounts", "new_accounts", "cumulative_accounts"]]
+        q = u_quarter.assign(Quarter=u_quarter["date"].dt.to_period("Q").astype(str),
+                             returning=u_quarter["daily_active_accounts"] - u_quarter["new_accounts"])[
+            ["Quarter", "daily_active_accounts", "new_accounts", "returning", "cumulative_accounts"]]
         st.dataframe(q.rename(columns={"daily_active_accounts": "Unique Active", "new_accounts": "New Accounts",
-                                       "cumulative_accounts": "Cumulative Accounts"}),
+                                       "returning": "Returning Accounts", "cumulative_accounts": "Cumulative Accounts"}),
                      use_container_width=True, hide_index=True)
     st.caption("Weekly, monthly and quarterly rows count unique active accounts in the period. "
-               "The latest week/month/quarter is incomplete.")
+               "The latest week/month/quarter is incomplete. Returning Accounts = Active − New "
+               "(new accounts are active in the period they join; Active ≥ New in every row of the data).")
 
 st.divider()
 
 # ═════════════════════════ Capital Flows ═════════════════════════════
-section("Capital Flows (Settlement Pools)")
+section("Capital Flows (Settlement Pools)", "Net deposits and withdrawals in settlement pools, split between brand-new users and returning users.")
 if need(f8, "flow data"):
     c1, c2 = st.columns(2)
     with c1:
         show(stack(f8, ["new_user_flow_usd", "returning_user_flow_usd"], ["New users", "Returning users"],
-                   "Daily Net USD Flow — New vs Returning Users", colors=[PRIMARY, "#f58518"], ytitle="USD"))
+                   "Daily Net USD Flow: New VS Returning Users", colors=[PRIMARY, "#f58518"], ytitle="USD"))
     with c2:
         show(bars(f8, "date", "net_flow", "Daily Total Net Flow", "USD", pn=True))
     c1, c2 = st.columns(2)
@@ -985,13 +1170,13 @@ if need(f8, "flow data"):
         show(stack(mm, ["new_user_flow_usd", "returning_user_flow_usd"], ["New users", "Returning users"],
                    "Monthly Flow by User Type", colors=[PRIMARY, "#f58518"], ytitle="USD", x="month"))
     show(lines(f8, ["flow_per_new_account"], ["USD per new account"], "Average First-day Inflow per New Account", "USD", [PRIMARY]))
-    st.caption("Positive values are net deposits; negative values are net withdrawals. New-user flow is always ≥ 0; "
-               "returning-user flow is the volatile part and drives most outflow days.")
+    note_box("Positive values are net deposits; negative values are net withdrawals. New-user flow is always ≥ 0; "
+             "returning-user flow is the volatile part and drives most outflow days.")
 
 st.divider()
 
 # ═════════════════════════ Pool Lifecycle ════════════════════════════
-section("Settlement-Pool Lifecycle")
+section("Settlement-Pool Lifecycle", "How settlement pools move between live (funded), dormant (emptied) and unactivated (never funded) states over time.")
 if need(f9, "pool lifecycle data"):
     pc = ["live_pools", "dormant_pools", "unactivated_pools"]
     pn_ = ["Live", "Dormant", "Unactivated"]
@@ -1010,7 +1195,7 @@ if need(f9, "pool lifecycle data"):
         show(lines(f9, ["live_ratio"], ["Live ÷ activated"], "Share of Activated Pools Still Holding a Balance (%)", "%", [PRIMARY]))
     c1, c2 = st.columns(2)
     with c1:
-        show(lines(f9, ["activation_rate"], ["Activation rate"], "Activation Rate — Funded Pools ÷ All Pools (%)", "%", [PRIMARY]))
+        show(lines(f9, ["activation_rate"], ["Activation rate"], T("Activation Rate Over Time", "Funded pools ÷ all pools (%)"), "%", [PRIMARY]))
     with c2:
         d = f9.copy()
         d["net_live"] = d["live_pools"].diff()
@@ -1021,7 +1206,7 @@ if need(f9, "pool lifecycle data"):
 st.divider()
 
 # ═══════════════════════════ Top Pools ═══════════════════════════════
-section("Top Settlement Pools by Balance")
+section("Top Settlement Pools by Balance", "Who holds the most capital: concentration among the 1,000 largest pools, their balances, lifetime flows and activity.")
 if need(d10, "pool snapshot"):
     k = st.columns(4)
     if TOTAL_POOL_BALANCE:
@@ -1034,7 +1219,7 @@ if need(d10, "pool snapshot"):
         t = d10.head(20).sort_values("balance_usd")
         fig = px.bar(t, x="balance_usd", y="short", orientation="h", color_discrete_sequence=[PRIMARY],
                      text=t["balance_usd"].map(fmt_usd), title="Top 20 Pools by Balance")
-        fig.update_traces(textposition="outside", cliponaxis=False)
+        fig.update_traces(textposition="inside", insidetextanchor="end", textfont=dict(color="white", size=12))
         fig.update_layout(yaxis_title=None, xaxis_title="USD")
         show(fig, 560)
     with c2:
@@ -1044,17 +1229,16 @@ if need(d10, "pool snapshot"):
             fig.update_layout(xaxis_title="Pool rank", yaxis_title="Cumulative share (%)")
             show(fig, 560)
     c1, c2 = st.columns(2)
+    bal_bins = [0, 30e3, 50e3, 100e3, 250e3, 500e3, 1e6, 1e12]
+    bal_labels = ["<$30K", "$30–50K", "$50–100K", "$100–250K", "$250–500K", "$0.5–1M", ">$1M"]
+    bal_bucket = pd.cut(d10["balance_usd"], bins=bal_bins, labels=bal_labels)
     with c1:
-        fig = px.histogram(d10, x="balance_usd", nbins=50, log_y=True, color_discrete_sequence=[PRIMARY],
-                           title="Balance Distribution of the Top 1,000 Pools")
-        fig.update_layout(xaxis_title="Balance (USD)", yaxis_title="Pools (log)")
-        show(fig)
+        held = d10.groupby(bal_bucket, observed=False)["balance_usd"].sum().reindex(bal_labels)
+        show(exploded_pie(held, T("Balance Distribution of the Top 1,000 Pools",
+                                  "Share of the combined balance held in each size bucket")))
     with c2:
-        bins = [0, 50e3, 100e3, 250e3, 500e3, 1e6, 5e6, 1e9]
-        labels = ["<50K", "50–100K", "100–250K", "250–500K", "0.5–1M", "1–5M", ">5M"]
-        b = pd.cut(d10["balance_usd"], bins=bins, labels=labels).value_counts().reindex(labels).reset_index()
-        b.columns = ["bucket", "pools"]
-        show(bars(b, "bucket", "pools", "Pools by Balance Bucket", "Pools"))
+        cnt = bal_bucket.value_counts().reindex(bal_labels)
+        show(exploded_pie(cnt, T("Pools by Balance Bucket", "Share of the 1,000 pools in each size bucket")))
     c1, c2 = st.columns(2)
     with c1:
         sc = d10[(d10["lifetime_inflow_usd"] > 0) & (d10["lifetime_outflow_usd"] > 0)]
@@ -1064,10 +1248,10 @@ if need(d10, "pool snapshot"):
         fig.update_layout(xaxis_title="Lifetime inflow (USD)", yaxis_title="Lifetime outflow (USD)")
         show(fig)
     with c2:
-        fig = px.histogram(d10, x="active_days", nbins=40, color_discrete_sequence=[PRIMARY],
-                           title="Active Days Distribution")
-        fig.update_layout(xaxis_title="Active days", yaxis_title="Pools")
-        show(fig)
+        day_bins = [0, 1, 7, 30, 90, 180, 365, 1e5]
+        day_labels = ["1 day", "2–7 days", "8–30 days", "31–90 days", "91–180 days", "181–365 days", ">365 days"]
+        ad = pd.cut(d10["active_days"], bins=day_bins, labels=day_labels).value_counts().reindex(day_labels)
+        show(exploded_pie(ad, T("Active Days Distribution", "Share of the 1,000 pools by number of active days")))
     st.subheader("Top 1,000 Pools")
     tbl = d10[["rank", "wallet_address", "state", "balance_usd", "pct_of_total", "lifetime_inflow_usd",
                "lifetime_outflow_usd", "net_flow_usd", "turnover_x", "active_days", "wallet_url"]].rename(columns={
@@ -1187,17 +1371,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown(
-    """
-    <div style="margin-top: 20px; margin-bottom: 20px; font-size: 16px;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="https://pbs.twimg.com/profile_images/2060406047391559681/sA9zPNKM_400x400.jpg" style="width:25px; height:25px; border-radius: 50%;">
-            <span>Built by: <a href="https://x.com/0xeman_raz" target="_blank">Eman Raz</a></span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.markdown("")
 st.markdown(
     """
@@ -1217,3 +1390,5 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+st.caption(f"Data through: {DATA_MAX:%Y-%m-%d} · Source: Entropy Advisors public API (variational.entropyadvisors.com)")
