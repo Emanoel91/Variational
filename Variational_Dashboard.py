@@ -562,7 +562,7 @@ else:
 kpi_card(r4[3], "Total Settlement Pools", fmt_int(last(d9, "total_pools")),
          f"Activation rate: {last(d9, 'activation_rate'):.1f}%" if not d9.empty else None)
 
-st.divider()
+# st.divider()
 
 # ─────────────────────────── Date range filter ────────────────────────
 PRESETS = {"30D": 30, "90D": 90, "180D": 180, "1Y": 365, "All": None}
