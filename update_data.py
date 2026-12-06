@@ -32,6 +32,7 @@ ENDPOINTS = {
     "pool_states": ("aff12ab3-647f-4172-934e-165ac883483f", 100000),
     "top_pools": ("420c72df-47e0-4e7a-8e76-79db51149c81", 1000),
 }
+MIN_ROWS = {"top_pools": 500}  # the chart page itself asks for only ~10 rows
 CID_TO_NAME = {cid: name for name, (cid, _) in ENDPOINTS.items()}
 KEY_RE = re.compile(r"[?&]v=(\d+)&key=([A-Za-z0-9]+)")
 CID_RE = re.compile(r"charts/([0-9a-f-]{36})/data")
@@ -45,8 +46,23 @@ def valid(j) -> bool:
 
 
 def save(name, j, how):
+    """Write only if the new data is not a truncated (small-limit) response."""
+    f = OUT / f"{name}.json"
+    new_n = len(j["rows"])
+    if f.exists():
+        try:
+            old_n = len(json.loads(f.read_text(encoding="utf-8")).get("rows", []))
+        except Exception:  # noqa: BLE001
+            old_n = 0
+        if old_n and new_n < 0.5 * old_n:
+            print(f"SKIP {name} [{how}]: only {new_n} rows vs {old_n} already saved (truncated page?)")
+            return False
+    if new_n < MIN_ROWS.get(name, 1):
+        print(f"SKIP {name} [{how}]: only {new_n} rows (< {MIN_ROWS[name]} expected)")
+        return False
     (OUT / f"{name}.json").write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
     print(f"OK   {name} [{how}]: {j['row_count']} rows (last row: {j['rows'][-1][0]})")
+    return True
 
 
 def main() -> int:
@@ -88,13 +104,8 @@ def main() -> int:
         hdrs = {k: val for k, val in ref.headers.items() if k.lower() not in SKIP_HEADERS and not k.startswith(":")}
         print(f"Using key {key[:4]}... v={v}; replaying headers: {sorted(hdrs)}")
 
-        # 2) page's own response(s) first, then in-page fetch with the page's headers
-        for cid, j in captured.items():
-            save(CID_TO_NAME[cid], j, "page response")
-            done.add(CID_TO_NAME[cid])
+        # 2) in-page fetch with OUR limit first (the chart page itself requests only a few rows)
         for name, (cid, limit) in ENDPOINTS.items():
-            if name in done:
-                continue
             url = f"{BASE}/{cid}/data?limit={limit}&offset=0&v={v}&key={key}"
             try:
                 j = page.evaluate(
@@ -102,10 +113,15 @@ def main() -> int:
                     "if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }", [url, hdrs])
                 if not valid(j):
                     raise ValueError("empty or malformed response")
-                save(name, j, "in-page fetch")
-                done.add(name)
+                if save(name, j, "in-page fetch"):
+                    done.add(name)
             except Exception as e:  # noqa: BLE001
                 print(f"fetch failed for {name}: {str(e).splitlines()[0]}")
+        # fallback: the page's own responses (may be truncated; save() guards against that)
+        for cid, j in captured.items():
+            n = CID_TO_NAME[cid]
+            if n not in done and save(n, j, "page response (fallback)"):
+                done.add(n)
 
         # 3) visit each missing chart's own page and read the page's own response
         for name, (cid, limit) in ENDPOINTS.items():
@@ -119,9 +135,9 @@ def main() -> int:
                 except Exception as e:  # noqa: BLE001
                     print(f"  {name}: page load problem on {path}: {str(e).splitlines()[0]}")
                 if cid in captured:
-                    save(name, captured[cid], f"chart page {path}")
-                    done.add(name)
-                    break
+                    if save(name, captured[cid], f"chart page {path}"):
+                        done.add(name)
+                        break
         browser.close()
 
     missing = [n for n in ENDPOINTS if n not in done]
