@@ -400,6 +400,9 @@ d10 = raw["top_pools"].copy()
 TOTAL_POOL_BALANCE = None
 if not d10.empty:
     d10 = d10.sort_values("rank").reset_index(drop=True)
+    if len(d10) < 100:
+        st.warning(f"Top-pools data holds only {len(d10)} pools (truncated). Re-run the 'Update data' GitHub Action "
+                   "with the fixed update_data.py, or restore data/top_pools.json (1000 rows).")
     if d10["pct_of_total"].iloc[0] and d10["pct_of_total"].iloc[0] > 0:
         TOTAL_POOL_BALANCE = d10["balance_usd"].iloc[0] / (d10["pct_of_total"].iloc[0] / 100)
     d10["short"] = d10["wallet_address"].map(short_addr)
@@ -562,7 +565,7 @@ else:
 kpi_card(r4[3], "Total Settlement Pools", fmt_int(last(d9, "total_pools")),
          f"Activation rate: {last(d9, 'activation_rate'):.1f}%" if not d9.empty else None)
 
-# st.divider()
+st.divider()
 
 # ─────────────────────────── Date range filter ────────────────────────
 PRESETS = {"30D": 30, "90D": 90, "180D": 180, "1Y": 365, "All": None}
@@ -764,7 +767,7 @@ with c2:
     if need(fu, "account data"):
         show(lines(fu, ["daily_active_accounts"], ["DAU"], "Daily Active Accounts", "Accounts", [PRIMARY]))
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Trading Volume ════════════════════════════
 section("Trading Volume", "How much notional value traders move each day, which markets drive it (crypto majors, TradFi/RWA, other) and how the pace changes over time.")
@@ -807,7 +810,7 @@ if need(f1, "volume data"):
     with c2:
         show(lines(f1, ["vol_oi_ratio"], ["Volume / OI"], "Volume-to-Open-Interest Ratio (turnover)", "x", [PRIMARY]))
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Open Interest ═════════════════════════════
 section("Open Interest", "The total value of positions still open. It shows how much exposure traders hold and how that exposure is split across market categories.")
@@ -834,7 +837,7 @@ if need(f1, "open interest data"):
         d["oi_chg"] = d["oi_total"].diff()
         show(bars(d, "date", "oi_chg", "Daily Change in Open Interest", "USD", pn=True))
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Long / Short ══════════════════════════════
 section("Long / Short Positioning", "Whether traders are leaning bullish or bearish: open interest on the long vs short side, and how far the balance tilts.")
@@ -865,7 +868,7 @@ if need(f2, "long/short data"):
         show(bars(mm, "month", "long_short_ratio", "Average Long / Short Ratio by Month", "Ratio",
                   fmt=lambda v: f"{v:.2f}", bar_colors=cols_m, label_idx=[imax, imin]))
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════════ Slippage ══════════════════════════════
 section("Slippage", "The execution cost traders pay on large orders, in basis points, for BTC, ETH, SOL and HYPE. Lower means deeper liquidity.")
@@ -909,7 +912,7 @@ if need(f3, "slippage data"):
                                     for c in ["Mean", "Median", "P95", "Min", "Max", "Latest"]})
     st.caption("Slippage is expressed in basis points (1 bps = 0.01%). Lower means a cheaper execution for traders.")
 
-# st.divider()
+st.divider()
 
 # ═══════════════════════ TradFi / RWA Markets ════════════════════════
 section("TradFi / RWA Markets", "Trading and open interest in real-world-asset markets, split between perpetual contracts and swaps, and how fast this segment is growing.")
@@ -942,7 +945,7 @@ if need(f4, "TradFi data"):
                    colors=[PRIMARY, "#f58518"]))
     st.caption("Swap rows start on 2026-08-31 and show zero volume on market-closed days (typically Saturdays).")
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════════ TVL ═══════════════════════════════════
 section("Total Value Locked (TVL)", "The USD value of capital held in Variational contracts, its components, its peaks and drawdowns, and how efficiently it is used.")
@@ -1040,7 +1043,7 @@ if need(f6, "TVL data"):
     st.caption("`OLP Hedging (EVM)` has a one-day spike on 2026-06-04 (≈$1.3M vs ≈$15K on neighbouring days), "
                "which looks like a data artefact or a one-off event.")
 
-# st.divider()
+st.divider()
 
 # ═══════════════════════ Users & Accounts ════════════════════════════
 section("Users & Accounts", "How many accounts exist, how many are new each day, how many are active, and how loyal the user base is.")
@@ -1144,7 +1147,7 @@ if need(fu, "account data"):
                "The latest week/month/quarter is incomplete. Returning Accounts = Active − New "
                "(new accounts are active in the period they join; Active ≥ New in every row of the data).")
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Capital Flows ═════════════════════════════
 section("Capital Flows (Settlement Pools)", "Net deposits and withdrawals in settlement pools, split between brand-new users and returning users.")
@@ -1173,7 +1176,7 @@ if need(f8, "flow data"):
     note_box("Positive values are net deposits; negative values are net withdrawals. New-user flow is always ≥ 0; "
              "returning-user flow is the volatile part and drives most outflow days.")
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Pool Lifecycle ════════════════════════════
 section("Settlement-Pool Lifecycle", "How settlement pools move between live (funded), dormant (emptied) and unactivated (never funded) states over time.")
@@ -1203,7 +1206,7 @@ if need(f9, "pool lifecycle data"):
     st.caption("Live = activated and holding a balance · Dormant = activated and now empty · "
                "Unactivated = created but never funded.")
 
-# st.divider()
+st.divider()
 
 # ═══════════════════════════ Top Pools ═══════════════════════════════
 section("Top Settlement Pools by Balance", "Who holds the most capital: concentration among the 1,000 largest pools, their balances, lifetime flows and activity.")
@@ -1274,7 +1277,7 @@ if need(d10, "pool snapshot"):
     st.caption("Snapshot of the 1,000 largest pools out of ~180K. Addresses are public on-chain data (Arbitrum). "
                "Turnover = (lifetime inflow + outflow) ÷ current balance.")
 
-# st.divider()
+st.divider()
 
 # ═════════════════════════ Data & Checks ═════════════════════════════
 section("Data Explorer & Consistency Checks")
